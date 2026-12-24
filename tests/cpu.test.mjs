@@ -19,43 +19,56 @@ test('CPU design rejects empty names and unsupported parameters',()=>{
  assert.throws(()=>model.designCpu({name:' ',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10}));
  assert.throws(()=>model.designCpu({name:'bad',architecture:'accumulator',wordSize:64,cores:1,clockMHz:0.75,processUm:10}));
 });
-test('CPU assembly checks dies, packaging material and cash before committing inventory',()=>{
+test('CPU production validates dies, packaging material and cash before reserving a lot',()=>{
  const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
- assert.equal(model.assembleCpu(cpu,0,10,1000).ok,false);assert.equal(cpu.inventory,0);
- assert.equal(model.assembleCpu(cpu,2,0,1000).ok,false);assert.equal(model.assembleCpu(cpu,2,2,0).ok,false);
- const r=model.assembleCpu(cpu,2,2,1000,2);assert.equal(r.ok,true);assert.equal(r.good,1);assert.equal(r.scrapped,1);assert.equal(cpu.inventory,1);assert.equal(cpu.producedTotal,1);assert.equal(cpu.scrappedTotal,1);
+ assert.equal(model.startCpuProduction(cpu,0,10,1000).ok,false);assert.equal(cpu.order,null);
+ assert.equal(model.startCpuProduction(cpu,2,0,1000).ok,false);assert.equal(model.startCpuProduction(cpu,2,2,0).ok,false);
+ const r=model.startCpuProduction(cpu,2,2,1000,2);assert.equal(r.ok,true);assert.equal(cpu.order.quantity,2);assert.equal(cpu.inventory,0);
 });
 test('CPU design and assembly are saved, consume one die and one packaging unit, and restore',()=>{
  const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[],nextId:1,production:{inventory:{wafers:0,chemicals:2,dies:1,qualifiedDies:1,scrapDies:0},orders:[],lines:[],progress:{},qualityCycles:{},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0},cpu:model.emptyCpuState()};
- const g=launch(base);g.d.querySelector('#cpu-name').value='SE-100';g.d.querySelector('#design-cpu').click();assert.equal(g.state().cpu.design.name,'SE-100');assert.equal(g.d.querySelector('#cpu-architecture').value,'accumulator');assert.equal(g.d.querySelector('#cpu-word').value,'8');assert.equal(g.d.querySelector('#cpu-cores').value,'1');assert.equal(g.d.querySelector('#cpu-clock').value,'0.75');assert.equal(g.d.querySelector('#cpu-process').value,'10');g.d.querySelector('#manufacture-cpu').click();g.d.querySelector('#manufacture-cpu').click();let saved=g.state();assert.equal(saved.cpu.inventory,1);assert.equal(saved.cpu.producedTotal,1);assert.equal(saved.cpu.scrappedTotal,1);assert.equal(saved.production.inventory.qualifiedDies,0);assert.equal(saved.production.inventory.dies,0);assert.equal(saved.production.inventory.chemicals,0);assert.ok(saved.cash<2500000);g.dom.window.close();
- const restored=launch(saved);assert.equal(restored.state().cpu.inventory,1);assert.equal(restored.state().cpu.design.name,'SE-100');restored.dom.window.close();
+ const g=launch(base);g.d.querySelector('#cpu-name').value='SE-100';g.d.querySelector('#design-cpu').click();assert.equal(g.state().cpu.design.name,'SE-100');assert.equal(g.d.querySelector('#cpu-architecture').value,'accumulator');assert.equal(g.d.querySelector('#cpu-word').value,'8');assert.equal(g.d.querySelector('#cpu-cores').value,'1');assert.equal(g.d.querySelector('#cpu-clock').value,'0.75');assert.equal(g.d.querySelector('#cpu-process').value,'10');g.d.querySelector('#cpu-quantity').value='2';g.d.querySelector('#manufacture-cpu').click();let saved=g.state();assert.equal(saved.cpu.order.quantity,2);assert.equal(saved.cpu.inventory,0);assert.equal(saved.production.inventory.qualifiedDies,0);assert.equal(saved.production.inventory.dies,0);assert.equal(saved.production.inventory.chemicals,0);assert.ok(saved.cash<2500000);g.dom.window.close();
+ const restored=launch(saved);assert.equal(restored.state().cpu.order.quantity,2);assert.equal(restored.state().cpu.design.name,'SE-100');let cpu=restored.state().cpu;for(let i=0;i<model.cpuAssemblyHours(cpu.design)*2;i++)model.advanceCpuProductionHour(cpu);assert.equal(cpu.order,null);assert.equal(cpu.producedTotal+cpu.scrappedTotal,2);restored.dom.window.close();
 });
 test('Legacy Phase 2 saves without CPU data migrate to an empty Phase 3 state',()=>{
  const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[],nextId:1,production:{inventory:{wafers:0,chemicals:0,dies:0,qualifiedDies:0,scrapDies:0},orders:[],lines:[],progress:{},qualityCycles:{},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0}};
- const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{design:null,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0});g.dom.window.close();
+ const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{design:null,order:null,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0});g.dom.window.close();
 });
 
-test('CPU assembly applies deterministic fractional yield across batches',()=>{
+test('CPU production applies deterministic fractional yield across a large lot',()=>{
  const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
- const expected=Math.floor(cpu.design.yieldRate*100+1e-9);
- const r=model.assembleCpu(cpu,100,100,100000,100);
- assert.equal(r.ok,true);assert.equal(r.good,expected);assert.equal(r.scrapped,100-expected);
- assert.equal(cpu.inventory,expected);assert.equal(cpu.producedTotal,expected);assert.equal(cpu.scrappedTotal,100-expected);
+ const expected=Math.floor(cpu.design.yieldRate*100+1e-9);const duration=model.cpuAssemblyHours(cpu.design);
+ assert.equal(model.startCpuProduction(cpu,100,100,100000,100).ok,true);
+ for(let i=0;i<duration*100;i++)model.advanceCpuProductionHour(cpu);
+ assert.equal(cpu.order,null);assert.equal(cpu.inventory,expected);assert.equal(cpu.producedTotal,expected);assert.equal(cpu.scrappedTotal,100-expected);
  assert.ok(cpu.yieldRemainder>=0&&cpu.yieldRemainder<1);
 });
-test('CPU yield remainder survives serialization and produces the same next result',()=>{
+test('CPU yield remainder and in-progress unit survive serialization',()=>{
  const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
- model.assembleCpu(cpu,1,1,1000);const restored=JSON.parse(JSON.stringify(cpu));
- const a=model.assembleCpu(cpu,1,1,1000),b=model.assembleCpu(restored,1,1,1000);
- assert.equal(a.good,b.good);assert.equal(a.scrapped,b.scrapped);assert.equal(restored.yieldRemainder,cpu.yieldRemainder);
+ const duration=model.cpuAssemblyHours(cpu.design);model.startCpuProduction(cpu,2,2,1000,2);
+ for(let i=0;i<duration;i++)model.advanceCpuProductionHour(cpu);const restored=JSON.parse(JSON.stringify(cpu));
+ for(let i=0;i<duration;i++){model.advanceCpuProductionHour(cpu);model.advanceCpuProductionHour(restored)}
+ assert.equal(restored.inventory,cpu.inventory);assert.equal(restored.producedTotal,cpu.producedTotal);assert.equal(restored.scrappedTotal,cpu.scrappedTotal);assert.equal(restored.yieldRemainder,cpu.yieldRemainder);
+});
+test('CPU design remains the single SKU after production has begun',()=>{
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});cpu.producedTotal=1;
+ const original=cpu.design;const alternative=model.designCpu({name:'SE-200',architecture:'risc',wordSize:16,cores:2,clockMHz:2,processUm:6});
+ assert.notDeepEqual(alternative,original);assert.equal(cpu.design.name,'SE-100');
 });
 
-test('CPU design cannot be replaced after production has begun in the single-product prototype',()=>{
+test('CPU production reserves an entire lot and advances one unit at a time',()=>{
  const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
- model.assembleCpu(cpu,2,2,1000,2);
- const original=cpu.design;
- const alternative=model.designCpu({name:'SE-200',architecture:'risc',wordSize:16,cores:2,clockMHz:2,processUm:6});
- assert.notDeepEqual(alternative,original);
- // Product locking is enforced by the UI layer; this assertion documents the persisted single-SKU state.
- assert.equal(cpu.design.name,'SE-100');
+ const duration=model.cpuAssemblyHours(cpu.design);const started=model.startCpuProduction(cpu,3,3,10000,3);assert.equal(started.ok,true);assert.equal(started.hoursPerUnit,duration);assert.equal(model.startCpuProduction(cpu,3,3,10000,1).ok,false);
+ for(let i=0;i<duration-1;i++){const r=model.advanceCpuProductionHour(cpu);assert.equal(r.completed,false)}
+ const first=model.advanceCpuProductionHour(cpu);assert.equal(first.completed,true);assert.equal(cpu.order.completed,1);assert.equal(cpu.inventory+cpu.scrappedTotal,1);
+ for(let i=0;i<duration*2;i++)model.advanceCpuProductionHour(cpu);assert.equal(cpu.order,null);assert.equal(cpu.producedTotal+cpu.scrappedTotal,3);
+});
+test('CPU production order and fractional yield remain deterministic after save and restore',()=>{
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-200',architecture:'cisc',wordSize:16,cores:2,clockMHz:2,processUm:6});model.startCpuProduction(cpu,5,5,100000,5);
+ for(let i=0;i<3;i++)model.advanceCpuProductionHour(cpu);const restored=JSON.parse(JSON.stringify(cpu));
+ for(let i=0;i<1000&&cpu.order;i++)model.advanceCpuProductionHour(cpu);for(let i=0;i<1000&&restored.order;i++)model.advanceCpuProductionHour(restored);
+ assert.equal(restored.order,null);assert.equal(restored.inventory,cpu.inventory);assert.equal(restored.producedTotal,cpu.producedTotal);assert.equal(restored.scrappedTotal,cpu.scrappedTotal);assert.equal(restored.yieldRemainder,cpu.yieldRemainder);
+});
+test('CPU state validation rejects malformed active production orders',()=>{
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});cpu.order={quantity:2,completed:0,progressHours:0,hoursPerUnit:4};assert.equal(model.isCpuStateValid(cpu),true);cpu.order.progressHours=4;assert.equal(model.isCpuStateValid(cpu),false);
 });

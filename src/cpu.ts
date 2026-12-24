@@ -19,8 +19,16 @@ export interface CpuDesign extends CpuDesignInput {
   unitAssemblyCost: number;
 }
 
+export interface CpuProductionOrder {
+  quantity: number;
+  completed: number;
+  progressHours: number;
+  hoursPerUnit: number;
+}
+
 export interface CpuState {
   design: CpuDesign | null;
+  order: CpuProductionOrder | null;
   inventory: number;
   producedTotal: number;
   scrappedTotal: number;
@@ -29,6 +37,7 @@ export interface CpuState {
 
 export const emptyCpuState = (): CpuState => ({
   design: null,
+  order: null,
   inventory: 0,
   producedTotal: 0,
   scrappedTotal: 0,
@@ -94,6 +103,7 @@ export function designCpu(input: CpuDesignInput): CpuDesign {
 export function isCpuStateValid(value: unknown): value is CpuState {
   if (!value || typeof value !== 'object') return false;
   const x = value as CpuState;
+  if (x.order !== null && (!x.order || !Number.isInteger(x.order.quantity) || x.order.quantity < 1 || x.order.quantity > 1000 || !Number.isInteger(x.order.completed) || x.order.completed < 0 || x.order.completed >= x.order.quantity || !Number.isInteger(x.order.progressHours) || x.order.progressHours < 0 || !Number.isInteger(x.order.hoursPerUnit) || x.order.hoursPerUnit < 1 || x.order.hoursPerUnit > 24 || x.order.progressHours >= x.order.hoursPerUnit)) return false;
   if (
     !Number.isInteger(x.inventory) ||
     x.inventory < 0 ||
@@ -107,7 +117,7 @@ export function isCpuStateValid(value: unknown): value is CpuState {
   ) {
     return false;
   }
-  if (x.design === null) return true;
+  if (x.design === null) return x.order === null;
   try {
     const d = designCpu(x.design);
     return (
@@ -123,34 +133,38 @@ export function isCpuStateValid(value: unknown): value is CpuState {
   }
 }
 
-export function assembleCpu(
-  cpu: CpuState,
-  availableDies: number,
-  chemicals: number,
-  cash: number,
-  count = 1,
-) {
+export function cpuAssemblyHours(design: CpuDesign): number {
+  return Math.max(2, Math.min(24, Math.ceil(2 + design.transistors / 900)));
+}
+
+export function startCpuProduction(cpu: CpuState, availableDies: number, chemicals: number, cash: number, count = 1) {
   if (!cpu.design) return { ok: false as const, reason: '先にCPUを設計してください。' };
-  if (!Number.isInteger(count) || count < 1 || count > 1000) {
-    return { ok: false as const, reason: '製造数は1〜1,000個で指定してください。' };
-  }
-  if (availableDies < count) {
-    return { ok: false as const, reason: '製造可能なシリコンダイが不足しています。' };
-  }
-  if (chemicals < count) {
-    return { ok: false as const, reason: 'パッケージ用薬品が不足しています。' };
-  }
+  if (cpu.order) return { ok: false as const, reason: '現在の製造ロットが完了していません。' };
+  if (!Number.isInteger(count) || count < 1 || count > 1000) return { ok: false as const, reason: '製造数は1〜1,000個で指定してください。' };
+  if (availableDies < count) return { ok: false as const, reason: '製造可能なシリコンダイが不足しています。' };
+  if (chemicals < count) return { ok: false as const, reason: 'パッケージ用薬品が不足しています。' };
   const cost = cpu.design.unitAssemblyCost * count;
   if (cash < cost) return { ok: false as const, reason: '組立費用が不足しています。' };
+  cpu.order = { quantity: count, completed: 0, progressHours: 0, hoursPerUnit: cpuAssemblyHours(cpu.design) };
+  return { ok: true as const, cost, count, hoursPerUnit: cpu.order.hoursPerUnit };
+}
 
-  // Deterministic fractional-yield accumulator: no random save/load divergence.
-  const expectedGood = cpu.yieldRemainder + cpu.design.yieldRate * count;
-  const good = Math.floor(expectedGood + 1e-9);
-  const scrapped = count - good;
-  cpu.yieldRemainder = Number((expectedGood - good).toFixed(8));
-  cpu.inventory += good;
-  cpu.producedTotal += good;
-  cpu.scrappedTotal += scrapped;
-
-  return { ok: true as const, cost, count, good, scrapped };
+export function advanceCpuProductionHour(cpu: CpuState) {
+  if (!cpu.order || !cpu.design) return { active: false, completed: false, good: 0, scrapped: 0, finished: false };
+  cpu.order.progressHours++;
+  let good = 0, scrapped = 0;
+  if (cpu.order.progressHours >= cpu.order.hoursPerUnit) {
+    const expectedGood = cpu.yieldRemainder + cpu.design.yieldRate;
+    good = Math.floor(expectedGood + 1e-9);
+    scrapped = 1 - good;
+    cpu.yieldRemainder = Number((expectedGood - good).toFixed(8));
+    cpu.inventory += good;
+    cpu.producedTotal += good;
+    cpu.scrappedTotal += scrapped;
+    cpu.order.completed++;
+    cpu.order.progressHours = 0;
+  }
+  const finished = cpu.order.completed >= cpu.order.quantity;
+  if (finished) cpu.order = null;
+  return { active: true, completed: good + scrapped > 0, good, scrapped, finished };
 }
