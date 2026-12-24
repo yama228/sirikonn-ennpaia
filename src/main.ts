@@ -11,7 +11,22 @@ const money=(n:number)=>new Intl.NumberFormat('ja-JP',{style:'currency',currency
 const date=()=>s.year+'年 '+String(Math.floor((s.day-1)/30)+1).padStart(2,'0')+'月 '+String((s.day-1)%30+1).padStart(2,'0')+'日';
 function log(v:string){s.log.unshift(date()+' '+String(s.hour).padStart(2,'0')+':00 — '+v);s.log=s.log.slice(0,40)}
 function tick(){s.hour++;s.elapsed++;if(s.hour>=24){s.hour=0;s.day++;const cost=2400+s.buildings.reduce((a,b)=>a+defs[b.kind].daily+b.equipment.reduce((n,e)=>n+eqDefs[e].daily,0),0);s.cash-=cost;if(s.day>360){s.day=1;s.year++;log('新年度。現金残高: '+money(s.cash))}else if(s.day%30===1)log('月次決算。営業費用 '+money(cost)+' を計上。現金残高: '+money(s.cash))}}
-function valid(v:unknown):v is State{if(!v||typeof v!=='object')return false;const x=v as State;const kinds:Kind[]=['factory','warehouse','office'];const equips:Equip[]=['bench','inspection'];return Number.isInteger(x.year)&&x.year>=1970&&Number.isInteger(x.day)&&x.day>=1&&x.day<=360&&Number.isInteger(x.hour)&&x.hour>=0&&x.hour<24&&[0,1,2,4,8].includes(x.speed)&&Number.isFinite(x.cash)&&Number.isFinite(x.debt)&&Number.isFinite(x.reputation)&&Number.isInteger(x.elapsed)&&Array.isArray(x.log)&&x.log.every(v=>typeof v==='string')&&Array.isArray(x.buildings)&&x.buildings.every(b=>b&&Number.isInteger(b.id)&&kinds.includes(b.kind)&&Number.isInteger(b.x)&&Number.isInteger(b.y)&&(b.rotation===0||b.rotation===90)&&Array.isArray(b.equipment)&&b.equipment.every(e=>equips.includes(e)))&&Number.isInteger(x.nextId)&&x.nextId>0}
+function valid(v:unknown):v is State{
+ if(!v||typeof v!=='object')return false;
+ const x=v as State,kinds:Kind[]=['factory','warehouse','office'],equips:Equip[]=['bench','inspection'];
+ if(!(Number.isInteger(x.year)&&x.year>=1970&&Number.isInteger(x.day)&&x.day>=1&&x.day<=360&&Number.isInteger(x.hour)&&x.hour>=0&&x.hour<24&&[0,1,2,4,8].includes(x.speed)&&Number.isFinite(x.cash)&&Number.isFinite(x.debt)&&Number.isFinite(x.reputation)&&Number.isInteger(x.elapsed)&&x.elapsed>=0&&Array.isArray(x.log)&&x.log.every(v=>typeof v==='string')&&Array.isArray(x.buildings)&&Number.isInteger(x.nextId)&&x.nextId>0))return false;
+ const ids=new Set<number>();
+ for(const b of x.buildings){
+  if(!b||!Number.isInteger(b.id)||b.id<=0||ids.has(b.id)||!kinds.includes(b.kind)||!Number.isInteger(b.x)||!Number.isInteger(b.y)||(b.rotation!==0&&b.rotation!==90)||!Array.isArray(b.equipment)||!b.equipment.every(e=>equips.includes(e))||new Set(b.equipment).size!==b.equipment.length)return false;
+  ids.add(b.id);const d=dims(b);
+  if(b.x<0||b.y<0||b.x+d.w>COLS||b.y+d.h>ROWS)return false;
+ }
+ for(let i=0;i<x.buildings.length;i++)for(let j=i+1;j<x.buildings.length;j++){
+  const a=x.buildings[i],b=x.buildings[j],da=dims(a),db=dims(b);
+  if(a.x<b.x+db.w&&a.x+da.w>b.x&&a.y<b.y+db.h&&a.y+da.h>b.y)return false;
+ }
+ return x.nextId>Math.max(0,...ids);
+}
 function status(v:string){const el=document.querySelector('#save-status');if(el)el.textContent=v}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(s));status('保存済み')}catch{status('保存失敗')}}
 function esc(v:string){return v.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c))}
@@ -35,5 +50,5 @@ function render(){
  root.querySelectorAll<HTMLButtonElement>('[data-cell]').forEach(b=>b.addEventListener('click',()=>{const [x,y]=(b.dataset.cell||'').split(',').map(Number);if(tool)addBuilding(tool,x,y);else{selectedId=null;render()}}));root.querySelectorAll<HTMLButtonElement>('[data-building]').forEach(b=>b.addEventListener('click',()=>{selectedId=Number(b.dataset.building);tool=null;message='施設を選択しました。';render()}));root.querySelectorAll<HTMLButtonElement>('[data-equipment]').forEach(b=>b.addEventListener('click',()=>install(b.dataset.equipment as Equip)));root.querySelector('#remove-building')?.addEventListener('click',()=>selectedId!==null&&removeBuilding(selectedId));
 }
 function frame(now:number){const d=Math.min((now-last)/1000,1);last=now;let changed=false;if(s.speed>0){acc+=d*s.speed;while(acc>=1){tick();acc--;changed=true}}if(changed)render();if(now-saveAt>15000){saveAt=now;save()}requestAnimationFrame(frame)}
-function boot(){try{const raw=localStorage.getItem(KEY);if(raw){const p:unknown=JSON.parse(raw);if(valid(p)){s=p;log('保存データを読み込みました。')}else{const old=p as Partial<State>;if(old&&Number.isFinite(old.year)&&Number.isFinite(old.cash)){s={...s,...old,buildings:[],nextId:1};log('Phase 0の保存データを引き継ぎました。')}}}}catch{/* ignore invalid local save */}render();requestAnimationFrame(frame)}
+function boot(){try{const raw=localStorage.getItem(KEY);if(raw){const p:unknown=JSON.parse(raw);if(valid(p)){s=p;log('保存データを読み込みました。')}else{const old=p as Partial<State>;if(old&&!('buildings' in old)&&Number.isFinite(old.year)&&Number.isFinite(old.cash)){s={...s,...old,buildings:[],nextId:1};log('Phase 0の保存データを引き継ぎました。')}}}}catch{/* ignore invalid local save */}render();requestAnimationFrame(frame)}
 boot();
