@@ -1,0 +1,34 @@
+export type CpuArchitecture = 'accumulator' | 'cisc' | 'risc';
+export type CpuWordSize = 4 | 8 | 16;
+export type CpuProcess = 10 | 6 | 3;
+export interface CpuDesignInput { name:string; architecture:CpuArchitecture; wordSize:CpuWordSize; cores:number; clockMHz:number; processUm:CpuProcess }
+export interface CpuDesign extends CpuDesignInput { transistors:number; dieAreaMm2:number; performance:number; yieldRate:number; unitAssemblyCost:number }
+export interface CpuState { design:CpuDesign|null; inventory:number; producedTotal:number }
+export const emptyCpuState=():CpuState=>({design:null,inventory:0,producedTotal:0});
+const archFactor:Record<CpuArchitecture,number>={accumulator:1,cisc:1.28,risc:0.92};
+const density:Record<CpuProcess,number>={10:250,6:700,3:2500};
+const processPenalty:Record<CpuProcess,number>={10:0.055,6:0.035,3:0.02};
+export function designCpu(input:CpuDesignInput):CpuDesign {
+ if(!input.name.trim()||input.name.length>32)throw new Error('CPU名は1〜32文字で入力してください。');
+ if(!['accumulator','cisc','risc'].includes(input.architecture)||![4,8,16].includes(input.wordSize)||![1,2,4].includes(input.cores)||!Number.isFinite(input.clockMHz)||input.clockMHz<0.25||input.clockMHz>10||![10,6,3].includes(input.processUm))throw new Error('CPU仕様に不正な値があります。');
+ const transistors=Math.round(1800*(input.wordSize/8)*input.cores*Math.pow(input.clockMHz/0.75,0.35)*archFactor[input.architecture]);
+ const dieAreaMm2=Number((2.5+transistors/density[input.processUm]).toFixed(2));
+ const performance=Number((input.clockMHz*input.cores*(input.wordSize/8)*(input.architecture==='risc'?1.15:input.architecture==='cisc'?1.05:0.8)).toFixed(2));
+ const yieldRate=Number(Math.max(0.45,Math.min(0.99,0.99-processPenalty[input.processUm]-dieAreaMm2*0.003)).toFixed(4));
+ const unitAssemblyCost=Math.ceil(20+dieAreaMm2*2+transistors/1000);
+ return {...input,name:input.name.trim(),transistors,dieAreaMm2,performance,yieldRate,unitAssemblyCost};
+}
+export function isCpuStateValid(value:unknown):value is CpuState {
+ if(!value||typeof value!=='object')return false;const x=value as CpuState;
+ if(!Number.isInteger(x.inventory)||x.inventory<0||!Number.isInteger(x.producedTotal)||x.producedTotal<0)return false;
+ if(x.design===null)return true;
+ try { const d=designCpu(x.design);return d.name===x.design.name&&d.transistors===x.design.transistors&&d.dieAreaMm2===x.design.dieAreaMm2&&d.performance===x.design.performance&&d.yieldRate===x.design.yieldRate&&d.unitAssemblyCost===x.design.unitAssemblyCost; } catch{return false;}
+}
+export function assembleCpu(cpu:CpuState,availableDies:number,chemicals:number,cash:number,count=1){
+ if(!cpu.design)return {ok:false as const,reason:'先にCPUを設計してください。'};
+ if(!Number.isInteger(count)||count<1||count>1000)return {ok:false as const,reason:'製造数は1〜1,000個で指定してください。'};
+ if(availableDies<count)return {ok:false as const,reason:'製造可能なシリコンダイが不足しています。'};
+ if(chemicals<count)return {ok:false as const,reason:'パッケージ用薬品が不足しています。'};
+ const cost=cpu.design.unitAssemblyCost*count;if(cash<cost)return {ok:false as const,reason:'組立費用が不足しています。'};
+ cpu.inventory+=count;cpu.producedTotal+=count;return {ok:true as const,cost,count};
+}
