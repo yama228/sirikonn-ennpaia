@@ -194,3 +194,62 @@ test('Invalid Phase 1 save with out-of-bounds or overlapping buildings is not mi
   assert.equal(game.state().buildings.length, 0);
   game.dom.window.close();
 });
+
+
+test('Long-run daily accounting and real-time autosave interval', () => {
+  const game = launch();
+  game.d.querySelector('[data-tool="warehouse"]').click();
+  game.d.querySelector('[data-cell="0,0"]').click();
+  game.d.querySelector('[data-speed="1"]').click();
+
+  // 15 simulated days at 1x; each 24-hour boundary charges base + warehouse upkeep.
+  for (let i = 0; i < 15 * 24; i++) game.advance(1000);
+  game.d.querySelector('#save-button').click();
+  assert.equal(game.state().day, 16);
+  assert.equal(game.state().elapsed, 15 * 24);
+  assert.equal(game.state().cash, 2_400_000 - 15 * 2_520,
+    '15 days charge $2,400 base and $120 warehouse upkeep each day');
+
+  // Auto-save is wall-clock based: the next frame beyond 15 seconds writes the latest state.
+  const before = game.w.localStorage.getItem('silicon-empire-save-v1');
+  game.advance(16000);
+  const after = game.w.localStorage.getItem('silicon-empire-save-v1');
+  assert.notEqual(after, before, 'autosave writes after the 15-second interval');
+  assert.equal(JSON.parse(after).elapsed, 15 * 24 + 1);
+  assert.match(game.d.querySelector('#save-status').textContent, /保存済み/);
+  game.dom.window.close();
+});
+
+
+test('2x, 4x and 8x sustained operation preserves calendar and daily expenses', () => {
+  const game = launch();
+  game.d.querySelector('[data-tool="warehouse"]').click();
+  game.d.querySelector('[data-cell="0,0"]').click();
+
+  for (const [speed, frames, expectedElapsed] of [[2, 180, 360], [4, 90, 720], [8, 45, 1080]]) {
+    game.d.querySelector(`[data-speed="${speed}"]`).click();
+    for (let i = 0; i < frames; i++) game.advance(1000);
+    game.d.querySelector('#save-button').click();
+    assert.equal(game.state().elapsed, expectedElapsed);
+    assert.equal(game.state().day, 1 + expectedElapsed / 24);
+    assert.equal(game.state().cash, 2_400_000 - (expectedElapsed / 24) * 2_520,
+      `${speed}x run preserves exact daily upkeep`);
+  }
+  game.dom.window.close();
+});
+
+test('Rotated facility can be placed within bounds and collision is rejected', () => {
+  const game = launch();
+  game.d.querySelector('[data-tool="factory"]').click();
+  game.d.querySelector('#rotate').click();
+  game.d.querySelector('[data-cell="15,6"]').click();
+  assert.equal(game.state().buildings.length, 1);
+  assert.equal(game.state().buildings[0].rotation, 90);
+  assert.equal(game.d.querySelectorAll('[data-building]').length, 12);
+
+  game.d.querySelector('[data-tool="office"]').click();
+  game.d.querySelector('[data-cell="14,7"]').click();
+  assert.equal(game.state().buildings.length, 1, 'overlapping rotated footprint is rejected');
+  assert.match(game.d.querySelector('.factory-message').textContent, /配置できません/);
+  game.dom.window.close();
+});
