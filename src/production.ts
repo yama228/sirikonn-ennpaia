@@ -25,7 +25,7 @@ export function placeOrder(p:ProductionState,material:Material,quantity:number,c
  p.orders.push({id:p.nextOrderId++,material,quantity,hoursLeft:72,cost});return {ok:true as const,cost};
 }
 export function advanceProductionHour(p:ProductionState,capacity:number){
- const arrived:SupplyOrder[]=[];for(const o of [...p.orders]){o.hoursLeft--;if(o.hoursLeft<=0){p.inventory[o.material]+=o.quantity;p.orders=p.orders.filter(x=>x.id!==o.id);arrived.push(o)}}
+ const arrived:SupplyOrder[]=[];for(const o of [...p.orders]){if(o.hoursLeft>0)o.hoursLeft--;const occupied=p.inventory.wafers+p.inventory.chemicals+p.inventory.dies;if(o.hoursLeft<=0&&occupied+o.quantity<=capacity){p.inventory[o.material]+=o.quantity;p.orders=p.orders.filter(x=>x.id!==o.id);arrived.push(o)}else if(o.hoursLeft<0)o.hoursLeft=0}
  let electricity=0,produced=0;for(const id of p.lines){electricity+=LINE_POWER_PER_HOUR;const key=String(id),next=(p.progress[key]??0)+1;if(next>=LINE_CYCLE_HOURS&&p.inventory.wafers>=1&&p.inventory.chemicals>=2&&(p.inventory.wafers+p.inventory.chemicals+p.inventory.dies)<capacity){p.inventory.wafers--;p.inventory.chemicals-=2;p.inventory.dies++;p.progress[key]=0;produced++}else p.progress[key]=Math.min(next,LINE_CYCLE_HOURS)}
  return {arrived,electricity,produced};
 }
