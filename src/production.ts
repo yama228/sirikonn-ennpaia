@@ -27,6 +27,24 @@ export function placeOrder(p:ProductionState,material:Material,quantity:number,c
  if(occupied+quantity>capacity)return {ok:false as const,reason:'保管容量が不足しています。'};
  const id=p.nextOrderId++,delayHours=id%3===0?24:0;p.orders.push({id,material,quantity,hoursLeft:72+delayHours,cost,delayHours});return {ok:true as const,cost,delayHours};
 }
+export interface MaterialCoverage { hours:number|null; blockedOrders:number; ratePerHour:number }
+export function estimateMaterialCoverage(p:ProductionState,lineCycles:Record<string,number>={},horizon=720):Record<Material,MaterialCoverage>{
+ const lineCount=p.lines.reduce((n,id)=>n+1/Math.max(1,Math.floor(lineCycles[String(id)]??LINE_CYCLE_HOURS)),0);
+ const result={} as Record<Material,MaterialCoverage>;
+ for(const material of ['wafers','chemicals'] as Material[]){
+  const rate=lineCount*(material==='wafers'?1:2),blockedOrders=p.orders.filter(o=>o.material===material&&o.hoursLeft===0).length;
+  if(rate===0){result[material]={hours:null,blockedOrders,ratePerHour:0};continue}
+  let stock=p.inventory[material],shortage:number|null=null;
+  const arrivals=p.orders.filter(o=>o.material===material&&o.hoursLeft>0);
+  for(let hour=1;hour<=horizon;hour++){
+   for(const order of arrivals)if(order.hoursLeft===hour)stock+=order.quantity;
+   if(stock+1e-9<rate){shortage=hour-1;break}
+   stock-=rate;
+  }
+  result[material]={hours:shortage,blockedOrders,ratePerHour:rate};
+ }
+ return result;
+}
 export function advanceProductionHour(p:ProductionState,capacity:number,lineCycles:Record<string,number>={},lineInspection:Record<string,boolean>={},lineWorkbench:Record<string,boolean>={},powerCapacity=p.powerCapacity){
  let outageActive=false,outageStarted=false,outageEnded=false;if(p.outageHours>0){outageActive=true;p.outageHours--;if(p.outageHours===0)outageEnded=true}else{p.hoursUntilOutage--;if(p.hoursUntilOutage<=0){outageActive=true;outageStarted=true;p.outageHours=OUTAGE_DURATION_HOURS-1;p.hoursUntilOutage=OUTAGE_INTERVAL_HOURS}}
  const arrived:SupplyOrder[]=[];let capacityBlocked=false;for(const o of [...p.orders]){if(o.hoursLeft>0)o.hoursLeft--;const occupied=p.inventory.wafers+p.inventory.chemicals+p.inventory.dies+p.inventory.qualifiedDies+p.inventory.scrapDies;if(o.hoursLeft<=0){if(capacityBlocked||occupied+o.quantity>capacity){capacityBlocked=true;o.hoursLeft=0}else{p.inventory[o.material]+=o.quantity;p.orders=p.orders.filter(x=>x.id!==o.id);arrived.push(o)}}}
