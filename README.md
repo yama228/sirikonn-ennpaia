@@ -23,8 +23,9 @@
 
 ## Current implementation
 - Phase 0 baseline: simulation clock, 1x/2x/4x/8x speed and pause, cash/debt/reputation, save/load.
-- Phase 1 in progress: 18×10 factory plot, three building types, rotation, construction costs, upkeep, equipment installation, demolition and facility inspection.
-- No CPU production, product design or sales yet; those are later phases.
+- Phase 1 implementation: 18×10 factory plot, three building types, rotation, construction costs, upkeep, equipment installation, demolition and facility inspection. Automated tests pass; final real-browser demonstration is deferred to the final verification stage.
+- Phase 2 in progress: raw-material orders, 72-hour delivery, warehouse capacity, factory production lines, silicon-die output, material consumption and hourly electricity costs.
+- CPU product design and sales are not implemented yet; those are later phases. Phase 2 currently produces generic silicon dies as an intermediate material.
 
 Phase advancement requires actual gameplay and verification; code review alone is insufficient. Detailed status and outstanding checks are in `docs/PHASE1_TEST_LOG.md`.
 

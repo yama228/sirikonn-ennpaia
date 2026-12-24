@@ -1,0 +1,31 @@
+export type Material = 'wafers' | 'chemicals';
+export interface SupplyOrder { id:number; material:Material; quantity:number; hoursLeft:number; cost:number }
+export interface ProductionState {
+ inventory:{wafers:number;chemicals:number;dies:number};
+ orders:SupplyOrder[]; lines:number[]; progress:Record<string,number>; nextOrderId:number;
+}
+export const MATERIALS:Record<Material,{name:string;unitCost:number;label:string}>={
+ wafers:{name:'シリコンウェハー',unitCost:180,label:'枚'},
+ chemicals:{name:'製造用薬品',unitCost:40,label:'単位'}
+};
+export const LINE_COST=75_000, LINE_POWER_PER_HOUR=15, LINE_CYCLE_HOURS=8;
+export const emptyProduction=():ProductionState=>({inventory:{wafers:0,chemicals:0,dies:0},orders:[],lines:[],progress:{},nextOrderId:1});
+export function isProductionValid(p:unknown, factoryIds:Set<number>):p is ProductionState {
+ if(!p||typeof p!=='object')return false;const x=p as ProductionState;
+ if(!x.inventory||![x.inventory.wafers,x.inventory.chemicals,x.inventory.dies].every(n=>Number.isInteger(n)&&n>=0)||!Array.isArray(x.orders)||!Array.isArray(x.lines)||!x.lines.every(id=>Number.isInteger(id)&&factoryIds.has(id))||new Set(x.lines).size!==x.lines.length||!x.progress||typeof x.progress!=='object'||!Number.isInteger(x.nextOrderId)||x.nextOrderId<1)return false;
+ if(!x.orders.every(o=>o&&Number.isInteger(o.id)&&o.id>0&&(o.material==='wafers'||o.material==='chemicals')&&Number.isInteger(o.quantity)&&o.quantity>0&&Number.isInteger(o.hoursLeft)&&o.hoursLeft>=0&&Number.isFinite(o.cost)&&o.cost>=0))return false;
+ return x.nextOrderId>Math.max(0,...x.orders.map(o=>o.id))&&x.lines.every(id=>Number.isInteger(x.progress[String(id)])&&x.progress[String(id)]>=0&&x.progress[String(id)]<=LINE_CYCLE_HOURS);
+}
+export function placeOrder(p:ProductionState,material:Material,quantity:number,cash:number,capacity:number){
+ const cost=MATERIALS[material].unitCost*quantity;
+ const occupied=p.inventory.wafers+p.inventory.chemicals+p.inventory.dies+p.orders.reduce((n,o)=>n+o.quantity,0);
+ if(!Number.isInteger(quantity)||quantity<=0)return {ok:false as const,reason:'数量が不正です。'};
+ if(cash<cost)return {ok:false as const,reason:'資金不足です。'};
+ if(occupied+quantity>capacity)return {ok:false as const,reason:'保管容量が不足しています。'};
+ p.orders.push({id:p.nextOrderId++,material,quantity,hoursLeft:72,cost});return {ok:true as const,cost};
+}
+export function advanceProductionHour(p:ProductionState,capacity:number){
+ const arrived:SupplyOrder[]=[];for(const o of [...p.orders]){o.hoursLeft--;if(o.hoursLeft<=0){p.inventory[o.material]+=o.quantity;p.orders=p.orders.filter(x=>x.id!==o.id);arrived.push(o)}}
+ let electricity=0,produced=0;for(const id of p.lines){electricity+=LINE_POWER_PER_HOUR;const key=String(id),next=(p.progress[key]??0)+1;if(next>=LINE_CYCLE_HOURS&&p.inventory.wafers>=1&&p.inventory.chemicals>=2&&(p.inventory.wafers+p.inventory.chemicals+p.inventory.dies)<capacity){p.inventory.wafers--;p.inventory.chemicals-=2;p.inventory.dies++;p.progress[key]=0;produced++}else p.progress[key]=Math.min(next,LINE_CYCLE_HOURS)}
+ return {arrived,electricity,produced};
+}
