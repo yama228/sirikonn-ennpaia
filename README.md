@@ -28,7 +28,7 @@
 - Phase 3 in progress: CPU design inputs (architecture, word width, cores, clock and process), transistor/die-area/performance/yield/cost estimates, and deterministic yield accounting. CPU manufacturing now runs as a timed production lot: the player chooses 1–1,000 units, inputs and assembly cost are reserved at start, one unit completes per design-dependent 2–24 simulated hours, and completed lots survive save/load. Pause stops progress. Active lots lock the design to prevent specification mixing. A timed CPU performance/quality inspection stage now separates uninspected units from A-grade, B-grade and rejected units; inspection cost and progress are saved. Multiple product SKUs and market sales remain outstanding.
 - Sales and market competition are not implemented yet; those are later phases. Phase 2 currently produces generic silicon dies as an intermediate material.
 
-Phase advancement requires actual gameplay and verification; code review alone is insufficient. Detailed status and outstanding checks are in `docs/PHASE1_TEST_LOG.md`.
+Phase advancement requires actual gameplay and verification; code review alone is insufficient. Detailed status and outstanding checks are in `docs/PHASE1_TEST_LOG.md`. GUI usability review and prioritized improvement backlog: `docs/GUI_UX_REVIEW.md`.
 
 ## Run
 ```sh
