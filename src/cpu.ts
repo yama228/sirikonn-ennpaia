@@ -28,7 +28,8 @@ export interface CpuProductionOrder {
 
 export interface CpuInspectionOrder { quantity: number; completed: number; progressHours: number; hoursPerUnit: number; }
 
-export interface CpuState {
+export interface CpuProductState {
+  id: number;
   design: CpuDesign | null;
   order: CpuProductionOrder | null;
   inspectionOrder: CpuInspectionOrder | null;
@@ -42,6 +43,16 @@ export interface CpuState {
   yieldRemainder: number;
 }
 
+export interface CpuState extends Omit<CpuProductState, 'id'> {
+  additionalProducts: CpuProductState[];
+  selectedProductId: number;
+  nextProductId: number;
+}
+
+export const emptyCpuProductState = (id: number): CpuProductState => ({
+  id, design: null, order: null, inspectionOrder: null, gradeA: 0, gradeB: 0, inspectionRejected: 0, inspectionTested: 0, inventory: 0, producedTotal: 0, scrappedTotal: 0, yieldRemainder: 0,
+});
+
 export const emptyCpuState = (): CpuState => ({
   design: null,
   order: null,
@@ -54,7 +65,31 @@ export const emptyCpuState = (): CpuState => ({
   producedTotal: 0,
   scrappedTotal: 0,
   yieldRemainder: 0,
+  additionalProducts: [],
+  selectedProductId: 0,
+  nextProductId: 1,
 });
+
+export function getActiveCpuProduct(cpu: CpuState): CpuProductState {
+  if (cpu.selectedProductId === 0) return cpu as unknown as CpuProductState;
+  const product = cpu.additionalProducts.find(p => p.id === cpu.selectedProductId);
+  if (!product) return { id: 0, ...cpu };
+  return product;
+}
+
+export function storeActiveCpuProduct(cpu: CpuState, product: CpuProductState): void {
+  if (product.id === 0) { const { id, additionalProducts, selectedProductId, nextProductId, ...legacy } = product as CpuProductState & Partial<CpuState>; Object.assign(cpu, legacy); return; }
+  const index = cpu.additionalProducts.findIndex(p => p.id === product.id);
+  if (index >= 0) cpu.additionalProducts[index] = product;
+}
+
+export function createAdditionalCpuProduct(cpu: CpuState, input: CpuDesignInput) {
+  const design = designCpu(input);
+  if (cpu.additionalProducts.length >= 99) return { ok: false as const, reason: '製品登録数の上限（100 SKU）に達しています。' };
+  if (cpu.design?.name.toLocaleLowerCase() === design.name.toLocaleLowerCase() || cpu.additionalProducts.some(p => p.design?.name.toLocaleLowerCase() === design.name.toLocaleLowerCase())) return { ok: false as const, reason: '同じ製品名のSKUが既に存在します。' };
+  const product = emptyCpuProductState(cpu.nextProductId++); product.design = design; cpu.additionalProducts.push(product); cpu.selectedProductId = product.id;
+  return { ok: true as const, product };
+}
 
 const archFactor: Record<CpuArchitecture, number> = {
   accumulator: 1,
@@ -112,9 +147,9 @@ export function designCpu(input: CpuDesignInput): CpuDesign {
   };
 }
 
-export function isCpuStateValid(value: unknown): value is CpuState {
+function isCpuProductValid(value: unknown): value is CpuProductState {
   if (!value || typeof value !== 'object') return false;
-  const x = value as CpuState;
+  const x = value as CpuProductState;
   if (x.order !== null && x.inspectionOrder !== null) return false;
   if (x.inspectionOrder !== null && (!x.inspectionOrder || !Number.isInteger(x.inspectionOrder.quantity) || x.inspectionOrder.quantity < 1 || x.inspectionOrder.quantity > 1000 || !Number.isInteger(x.inspectionOrder.completed) || x.inspectionOrder.completed < 0 || x.inspectionOrder.completed >= x.inspectionOrder.quantity || !Number.isInteger(x.inspectionOrder.progressHours) || x.inspectionOrder.progressHours < 0 || !Number.isInteger(x.inspectionOrder.hoursPerUnit) || x.inspectionOrder.hoursPerUnit < 1 || x.inspectionOrder.hoursPerUnit > 8 || x.inspectionOrder.progressHours >= x.inspectionOrder.hoursPerUnit)) return false;
   if (![x.gradeA, x.gradeB, x.inspectionRejected, x.inspectionTested].every(v => Number.isInteger(v) && v >= 0) || x.gradeA + x.gradeB + x.inspectionRejected !== x.inspectionTested) return false;
@@ -148,11 +183,21 @@ export function isCpuStateValid(value: unknown): value is CpuState {
   }
 }
 
+export function isCpuStateValid(value: unknown): value is CpuState {
+  if (!value || typeof value !== 'object') return false;
+  const x = value as CpuState;
+  if (!Array.isArray(x.additionalProducts) || x.additionalProducts.length > 99 || !Number.isInteger(x.selectedProductId) || x.selectedProductId < 0 || !Number.isInteger(x.nextProductId) || x.nextProductId < 1) return false;
+  if (!isCpuProductValid({ id: 0, design: x.design, order: x.order, inspectionOrder: x.inspectionOrder, gradeA: x.gradeA, gradeB: x.gradeB, inspectionRejected: x.inspectionRejected, inspectionTested: x.inspectionTested, inventory: x.inventory, producedTotal: x.producedTotal, scrappedTotal: x.scrappedTotal, yieldRemainder: x.yieldRemainder })) return false;
+  const ids = new Set<number>(); const names = new Set<string>(x.design ? [x.design.name.toLocaleLowerCase()] : []);
+  for (const p of x.additionalProducts) { if (!isCpuProductValid(p) || p.id < 1 || ids.has(p.id) || !p.design || names.has(p.design.name.toLocaleLowerCase())) return false; ids.add(p.id); names.add(p.design.name.toLocaleLowerCase()); }
+  return x.nextProductId > Math.max(0, ...ids) && (x.selectedProductId === 0 || ids.has(x.selectedProductId));
+}
+
 export function cpuAssemblyHours(design: CpuDesign): number {
   return Math.max(2, Math.min(24, Math.ceil(2 + design.transistors / 900)));
 }
 
-export function startCpuProduction(cpu: CpuState, availableDies: number, chemicals: number, cash: number, count = 1) {
+export function startCpuProduction(cpu: CpuProductState | CpuState, availableDies: number, chemicals: number, cash: number, count = 1) {
   if (!cpu.design) return { ok: false as const, reason: '先にCPUを設計してください。' };
   if (cpu.order) return { ok: false as const, reason: '現在の製造ロットが完了していません。' };
   if (cpu.inspectionOrder) return { ok: false as const, reason: '検査ロットの完了後に製造してください。' };
@@ -165,7 +210,7 @@ export function startCpuProduction(cpu: CpuState, availableDies: number, chemica
   return { ok: true as const, cost, count, hoursPerUnit: cpu.order.hoursPerUnit };
 }
 
-export function advanceCpuProductionHour(cpu: CpuState) {
+export function advanceCpuProductionHour(cpu: CpuProductState | CpuState) {
   if (!cpu.order || !cpu.design) return { active: false, completed: false, good: 0, scrapped: 0, finished: false };
   cpu.order.progressHours++;
   let good = 0, scrapped = 0;
@@ -188,7 +233,7 @@ export function advanceCpuProductionHour(cpu: CpuState) {
 
 export function cpuInspectionHours(design: CpuDesign): number { return Math.max(1, Math.min(8, Math.ceil(1 + design.transistors / 5000))); }
 export function cpuInspectionCost(design: CpuDesign): number { return Math.max(5, Math.ceil(5 + design.dieAreaMm2 * 0.8 + design.transistors / 2000)); }
-export function startCpuInspection(cpu: CpuState, cash: number, count = cpu.inventory) {
+export function startCpuInspection(cpu: CpuProductState | CpuState, cash: number, count = cpu.inventory) {
   if (!cpu.design) return { ok: false as const, reason: '先にCPUを設計してください。' };
   if (cpu.order) return { ok: false as const, reason: '製造ロットの完了後に検査してください。' };
   if (cpu.inspectionOrder) return { ok: false as const, reason: '現在の検査ロットが完了していません。' };
@@ -199,7 +244,7 @@ export function startCpuInspection(cpu: CpuState, cash: number, count = cpu.inve
   cpu.inventory -= count; cpu.inspectionOrder = { quantity: count, completed: 0, progressHours: 0, hoursPerUnit: cpuInspectionHours(cpu.design) };
   return { ok: true as const, cost, count, hoursPerUnit: cpu.inspectionOrder.hoursPerUnit };
 }
-export function advanceCpuInspectionHour(cpu: CpuState) {
+export function advanceCpuInspectionHour(cpu: CpuProductState | CpuState) {
   if (!cpu.inspectionOrder || !cpu.design) return { active: false, completed: false, gradeA: 0, gradeB: 0, rejected: 0, finished: false };
   cpu.inspectionOrder.progressHours++; let gradeA=0, gradeB=0, rejected=0;
   if (cpu.inspectionOrder.progressHours >= cpu.inspectionOrder.hoursPerUnit) {

@@ -32,7 +32,7 @@ test('CPU design and assembly are saved, consume one die and one packaging unit,
 });
 test('Legacy Phase 2 saves without CPU data migrate to an empty Phase 3 state',()=>{
  const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[],nextId:1,production:{inventory:{wafers:0,chemicals:0,dies:0,qualifiedDies:0,scrapDies:0},orders:[],lines:[],progress:{},qualityCycles:{},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0}};
- const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{design:null,order:null,inspectionOrder:null,gradeA:0,gradeB:0,inspectionRejected:0,inspectionTested:0,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0});g.dom.window.close();
+ const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{design:null,order:null,inspectionOrder:null,gradeA:0,gradeB:0,inspectionRejected:0,inspectionTested:0,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0,additionalProducts:[],selectedProductId:0,nextProductId:1});g.dom.window.close();
 });
 
 test('CPU production applies deterministic fractional yield across a large lot',()=>{
@@ -95,4 +95,39 @@ test('CPU inspection progress and result counters survive save and restore',()=>
 test('CPU state validation rejects inconsistent inspection totals and malformed orders',()=>{
  const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-QA',architecture:'risc',wordSize:8,cores:1,clockMHz:1,processUm:6});assert.equal(model.isCpuStateValid(cpu),true);
  cpu.gradeA=1;assert.equal(model.isCpuStateValid(cpu),false);cpu.gradeA=0;cpu.inspectionOrder={quantity:2,completed:0,progressHours:0,hoursPerUnit:9};assert.equal(model.isCpuStateValid(cpu),false);
+});
+
+
+test('Multiple CPU SKUs keep independent designs, manufacturing, inspection and inventory',()=>{
+ const portfolio=model.emptyCpuState();
+ portfolio.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
+ const added=model.createAdditionalCpuProduct(portfolio,{name:'SE-200',architecture:'risc',wordSize:16,cores:2,clockMHz:2,processUm:6});
+ assert.equal(added.ok,true);assert.equal(portfolio.additionalProducts.length,1);
+ const second=added.product;second.inventory=3;
+ assert.equal(model.startCpuProduction(portfolio,2,2,1000,1).ok,true);
+ assert.equal(portfolio.inventory,0);assert.equal(second.inventory,3);
+ assert.equal(model.startCpuInspection(second,10000,2).ok,true);
+ assert.equal(second.inventory,1);assert.equal(portfolio.order.quantity,1);
+ assert.equal(model.isCpuStateValid(portfolio),true);
+ const restored=JSON.parse(JSON.stringify(portfolio));assert.equal(model.isCpuStateValid(restored),true);
+});
+
+test('CPU SKU registration rejects duplicate names and invalid portfolio state',()=>{
+ const portfolio=model.emptyCpuState();
+ const input={name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10};
+ portfolio.design=model.designCpu(input);
+ assert.equal(model.createAdditionalCpuProduct(portfolio,input).ok,false);
+ const added=model.createAdditionalCpuProduct(portfolio,{...input,name:'SE-200'});assert.equal(added.ok,true);
+ added.product.id=0;assert.equal(model.isCpuStateValid(portfolio),false);
+});
+
+
+test('CPU portfolio creates a second SKU and switches the selected product in the UI',()=>{
+ const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[],nextId:1,production:{inventory:{wafers:0,chemicals:2,dies:1,qualifiedDies:1,scrapDies:0},orders:[],lines:[],progress:{},qualityCycles:{},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0},cpu:model.emptyCpuState()};
+ const g=launch(base);g.d.querySelector('#cpu-name').value='SE-100';g.d.querySelector('#design-cpu').click();
+ g.d.querySelector('#cpu-name').value='SE-200';g.d.querySelector('#cpu-architecture').value='risc';g.d.querySelector('#new-cpu-sku').click();
+ let saved=g.state();assert.equal(saved.cpu.additionalProducts.length,1);assert.equal(saved.cpu.selectedProductId,1);assert.equal(saved.cpu.additionalProducts[0].design.name,'SE-200');
+ g.d.querySelector('[data-sku="0"]').click();assert.equal(g.state().cpu.selectedProductId,0);
+ g.d.querySelector('[data-sku="1"]').click();assert.equal(g.state().cpu.selectedProductId,1);
+ assert.match(g.d.querySelector('.sku-list').textContent,/SE-100/);assert.match(g.d.querySelector('.sku-list').textContent,/SE-200/);g.dom.window.close();
 });
