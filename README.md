@@ -29,6 +29,7 @@
 - Sales and market competition are not implemented yet; those are later phases. Phase 2 currently produces generic silicon dies as an intermediate material.
 
 Phase advancement requires actual gameplay and verification; code review alone is insufficient. Detailed status and outstanding checks are in `docs/PHASE1_TEST_LOG.md`. GUI usability review and prioritized improvement backlog: `docs/GUI_UX_REVIEW.md`.
+Current development status and the proposed Phase 8+ roadmap: `docs/DEVELOPMENT_STATUS_AND_PHASE8_PLUS_BACKLOG.md`.
 
 ## Run
 ```sh
