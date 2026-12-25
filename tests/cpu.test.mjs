@@ -8,7 +8,7 @@ const js=ts.transpile(source,{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget
 const model=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 const html=fs.readFileSync('dist/index.html','utf8');
 const bundle=fs.readFileSync(`dist/${html.match(/src="([^"]+\.js)"/)[1]}`,'utf8');
-function launch(saved){const dom=new JSDOM(html,{url:'http://localhost/',runScripts:'outside-only'}),w=dom.window;w.requestAnimationFrame=()=>1;if(saved)w.localStorage.setItem('silicon-empire-save-v1',JSON.stringify(saved));w.eval(bundle);return{dom,d:w.document,state:()=>JSON.parse(w.localStorage.getItem('silicon-empire-save-v1'))}}
+function launch(saved){const dom=new JSDOM(html,{url:'http://localhost/',runScripts:'outside-only'}),w=dom.window;w.requestAnimationFrame=(callback)=>{w.__frame=callback;return 1};if(saved)w.localStorage.setItem('silicon-empire-save-v1',JSON.stringify(saved));w.eval(bundle);return{dom,d:w.document,w,state:()=>JSON.parse(w.localStorage.getItem('silicon-empire-save-v1'))}}
 test('CPU design scales transistor count and die area with wider and more complex specifications',()=>{
  const base=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
  const advanced=model.designCpu({name:'SE-200',architecture:'cisc',wordSize:16,cores:2,clockMHz:2,processUm:6});
@@ -26,13 +26,13 @@ test('CPU production validates dies, packaging material and cash before reservin
  const r=model.startCpuProduction(cpu,2,2,1000,2);assert.equal(r.ok,true);assert.equal(cpu.order.quantity,2);assert.equal(cpu.inventory,0);
 });
 test('CPU design and assembly are saved, consume one die and one packaging unit, and restore',()=>{
- const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[],nextId:1,production:{inventory:{wafers:0,chemicals:2,dies:1,qualifiedDies:1,scrapDies:0},orders:[],lines:[],progress:{},qualityCycles:{},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0},cpu:model.emptyCpuState()};
+ const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[{id:1,kind:'factory',x:0,y:0,rotation:0,equipment:[]}],nextId:2,production:{inventory:{wafers:0,chemicals:2,dies:1,qualifiedDies:1,scrapDies:0},orders:[],lines:[1],progress:{'1':0},qualityCycles:{'1':0},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0},cpu:{...model.emptyCpuState(),productionLineId:1}};
  const g=launch(base);g.d.querySelector('#cpu-name').value='SE-100';g.d.querySelector('#design-cpu').click();assert.equal(g.state().cpu.design.name,'SE-100');assert.equal(g.d.querySelector('#cpu-architecture').value,'accumulator');assert.equal(g.d.querySelector('#cpu-word').value,'8');assert.equal(g.d.querySelector('#cpu-cores').value,'1');assert.equal(g.d.querySelector('#cpu-clock').value,'0.75');assert.equal(g.d.querySelector('#cpu-process').value,'10');g.d.querySelector('#cpu-quantity').value='2';g.d.querySelector('#manufacture-cpu').click();let saved=g.state();assert.equal(saved.cpu.order.quantity,2);assert.equal(saved.cpu.inventory,0);assert.equal(saved.production.inventory.qualifiedDies,0);assert.equal(saved.production.inventory.dies,0);assert.equal(saved.production.inventory.chemicals,0);assert.ok(saved.cash<2500000);g.dom.window.close();
  const restored=launch(saved);assert.equal(restored.state().cpu.order.quantity,2);assert.equal(restored.state().cpu.design.name,'SE-100');let cpu=restored.state().cpu;for(let i=0;i<model.cpuAssemblyHours(cpu.design)*2;i++)model.advanceCpuProductionHour(cpu);assert.equal(cpu.order,null);assert.equal(cpu.producedTotal+cpu.scrappedTotal,2);restored.dom.window.close();
 });
 test('Legacy Phase 2 saves without CPU data migrate to an empty Phase 3 state',()=>{
  const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[],nextId:1,production:{inventory:{wafers:0,chemicals:0,dies:0,qualifiedDies:0,scrapDies:0},orders:[],lines:[],progress:{},qualityCycles:{},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0}};
- const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{design:null,order:null,inspectionOrder:null,gradeA:0,gradeB:0,inspectionRejected:0,inspectionTested:0,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0,additionalProducts:[],selectedProductId:0,nextProductId:1});g.dom.window.close();
+ const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{productionLineId:null,inspectionLineId:null,design:null,order:null,inspectionOrder:null,gradeA:0,gradeB:0,inspectionRejected:0,inspectionTested:0,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0,additionalProducts:[],selectedProductId:0,nextProductId:1});g.dom.window.close();
 });
 
 test('CPU production applies deterministic fractional yield across a large lot',()=>{
@@ -130,4 +130,83 @@ test('CPU portfolio creates a second SKU and switches the selected product in th
  g.d.querySelector('[data-sku="0"]').click();assert.equal(g.state().cpu.selectedProductId,0);
  g.d.querySelector('[data-sku="1"]').click();assert.equal(g.state().cpu.selectedProductId,1);
  assert.match(g.d.querySelector('.sku-list').textContent,/SE-100/);assert.match(g.d.querySelector('.sku-list').textContent,/SE-200/);g.dom.window.close();
+});
+
+test('CPU SKU allocations enforce unique assembly and inspection capacity slots',()=>{
+ const portfolio=model.emptyCpuState();
+ portfolio.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
+ portfolio.productionLineId=1;portfolio.inspectionLineId=1;
+ const added=model.createAdditionalCpuProduct(portfolio,{name:'SE-200',architecture:'risc',wordSize:16,cores:2,clockMHz:2,processUm:6});
+ assert.equal(added.ok,true);added.product.productionLineId=2;added.product.inspectionLineId=2;
+ assert.equal(model.isCpuStateValid(portfolio),true);
+ added.product.productionLineId=1;assert.equal(model.isCpuStateValid(portfolio),false);
+ added.product.productionLineId=2;added.product.inspectionLineId=1;assert.equal(model.isCpuStateValid(portfolio),false);
+});
+
+test('CPU capacity selectors assign distinct factory lines per SKU and persist across save/load',()=>{
+ const cpu=model.emptyCpuState();
+ cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
+ cpu.inventory=1;
+ const added=model.createAdditionalCpuProduct(cpu,{name:'SE-200',architecture:'risc',wordSize:16,cores:2,clockMHz:2,processUm:6});
+ added.product.inventory=1;cpu.selectedProductId=0;
+ const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[
+  {id:1,kind:'factory',x:0,y:0,rotation:0,equipment:['inspection']},
+  {id:2,kind:'factory',x:4,y:0,rotation:0,equipment:['inspection']}
+ ],nextId:3,production:{inventory:{wafers:0,chemicals:2,dies:2,qualifiedDies:0,scrapDies:0},orders:[],lines:[1,2],progress:{'1':0,'2':0},qualityCycles:{'1':0,'2':0},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0},cpu};
+ const g=launch(base);
+ const setLine=(selector,value)=>{const e=g.d.querySelector(selector);e.value=String(value);e.dispatchEvent(new g.dom.window.Event('change',{bubbles:true}))};
+ setLine('#cpu-production-line',1);setLine('#cpu-inspection-line',1);
+ assert.equal(g.state().cpu.productionLineId,1);assert.equal(g.state().cpu.inspectionLineId,1);
+ g.d.querySelector('[data-sku="1"]').click();
+ setLine('#cpu-production-line',2);setLine('#cpu-inspection-line',2);
+ assert.equal(g.state().cpu.additionalProducts[0].productionLineId,2);assert.equal(g.state().cpu.additionalProducts[0].inspectionLineId,2);
+ setLine('#cpu-production-line',1);
+ assert.equal(g.state().cpu.additionalProducts[0].productionLineId,2);
+ assert.match(g.d.querySelector('.factory-message').textContent,/別のSKUに割り当て済み/);
+ g.d.querySelector('[data-sku="0"]').click();g.d.querySelector('#manufacture-cpu').click();
+ assert.equal(g.state().cpu.order.quantity,1);
+ g.d.querySelector('[data-sku="1"]').click();g.d.querySelector('#inspect-cpu').click();
+ assert.equal(g.state().cpu.additionalProducts[0].inspectionOrder.quantity,1);
+ const saved=g.state();g.dom.window.close();
+ const restored=launch(saved);
+ assert.equal(restored.state().cpu.productionLineId,1);
+ assert.equal(restored.state().cpu.inspectionLineId,1);
+ assert.equal(restored.state().cpu.additionalProducts[0].productionLineId,2);
+ assert.equal(restored.state().cpu.additionalProducts[0].inspectionLineId,2);
+ assert.equal(restored.state().cpu.order.quantity,1);
+ assert.equal(restored.state().cpu.additionalProducts[0].inspectionOrder.quantity,1);
+ restored.dom.window.close();
+});
+
+test('Old multi-SKU saves migrate missing capacity assignments to unassigned',()=>{
+ const cpu=model.emptyCpuState();
+ cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
+ const added=model.createAdditionalCpuProduct(cpu,{name:'SE-200',architecture:'risc',wordSize:16,cores:2,clockMHz:2,processUm:6});
+ delete cpu.productionLineId;delete cpu.inspectionLineId;
+ delete added.product.productionLineId;delete added.product.inspectionLineId;cpu.selectedProductId=0;
+ const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[],nextId:1,production:{inventory:{wafers:0,chemicals:0,dies:0,qualifiedDies:0,scrapDies:0},orders:[],lines:[],progress:{},qualityCycles:{},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0},cpu};
+ const g=launch(base);g.d.querySelector('#save-button').click();const migrated=g.state().cpu;
+ assert.equal(migrated.productionLineId,null);assert.equal(migrated.inspectionLineId,null);
+ assert.equal(migrated.additionalProducts[0].productionLineId,null);assert.equal(migrated.additionalProducts[0].inspectionLineId,null);
+ g.dom.window.close();
+});
+
+
+test('Assigned CPU assembly and inspection slots advance independently on the same simulation tick',()=>{
+ const cpu=model.emptyCpuState();
+ cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
+ cpu.productionLineId=1;
+ assert.equal(model.startCpuProduction(cpu,1,1,10000,1).ok,true);
+ const added=model.createAdditionalCpuProduct(cpu,{name:'SE-200',architecture:'risc',wordSize:16,cores:2,clockMHz:2,processUm:6});
+ added.product.inspectionLineId=2;added.product.inventory=1;
+ assert.equal(model.startCpuInspection(added.product,10000,1).ok,true);
+ const base={year:1970,day:1,hour:8,speed:1,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[
+  {id:1,kind:'factory',x:0,y:0,rotation:0,equipment:[]},
+  {id:2,kind:'factory',x:4,y:0,rotation:0,equipment:['inspection']}
+ ],nextId:3,production:{inventory:{wafers:0,chemicals:0,dies:0,qualifiedDies:0,scrapDies:0},orders:[],lines:[1,2],progress:{'1':0,'2':0},qualityCycles:{'1':0,'2':0},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0},cpu};
+ const g=launch(base);g.w.__frame(10000);g.d.querySelector('#save-button').click();
+ const state=g.state();
+ assert.equal(state.cpu.order.progressHours,1);
+ assert.equal(state.cpu.additionalProducts[0].inspectionOrder.progressHours,1);
+ g.dom.window.close();
 });

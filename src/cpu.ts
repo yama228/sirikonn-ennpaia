@@ -30,6 +30,8 @@ export interface CpuInspectionOrder { quantity: number; completed: number; progr
 
 export interface CpuProductState {
   id: number;
+  productionLineId: number | null;
+  inspectionLineId: number | null;
   design: CpuDesign | null;
   order: CpuProductionOrder | null;
   inspectionOrder: CpuInspectionOrder | null;
@@ -50,10 +52,12 @@ export interface CpuState extends Omit<CpuProductState, 'id'> {
 }
 
 export const emptyCpuProductState = (id: number): CpuProductState => ({
-  id, design: null, order: null, inspectionOrder: null, gradeA: 0, gradeB: 0, inspectionRejected: 0, inspectionTested: 0, inventory: 0, producedTotal: 0, scrappedTotal: 0, yieldRemainder: 0,
+  id, productionLineId: null, inspectionLineId: null, design: null, order: null, inspectionOrder: null, gradeA: 0, gradeB: 0, inspectionRejected: 0, inspectionTested: 0, inventory: 0, producedTotal: 0, scrappedTotal: 0, yieldRemainder: 0,
 });
 
 export const emptyCpuState = (): CpuState => ({
+  productionLineId: null,
+  inspectionLineId: null,
   design: null,
   order: null,
   inspectionOrder: null,
@@ -150,6 +154,7 @@ export function designCpu(input: CpuDesignInput): CpuDesign {
 function isCpuProductValid(value: unknown): value is CpuProductState {
   if (!value || typeof value !== 'object') return false;
   const x = value as CpuProductState;
+  if ((x.productionLineId !== null && (!Number.isInteger(x.productionLineId) || x.productionLineId < 1)) || (x.inspectionLineId !== null && (!Number.isInteger(x.inspectionLineId) || x.inspectionLineId < 1))) return false;
   if (x.order !== null && x.inspectionOrder !== null) return false;
   if (x.inspectionOrder !== null && (!x.inspectionOrder || !Number.isInteger(x.inspectionOrder.quantity) || x.inspectionOrder.quantity < 1 || x.inspectionOrder.quantity > 1000 || !Number.isInteger(x.inspectionOrder.completed) || x.inspectionOrder.completed < 0 || x.inspectionOrder.completed >= x.inspectionOrder.quantity || !Number.isInteger(x.inspectionOrder.progressHours) || x.inspectionOrder.progressHours < 0 || !Number.isInteger(x.inspectionOrder.hoursPerUnit) || x.inspectionOrder.hoursPerUnit < 1 || x.inspectionOrder.hoursPerUnit > 8 || x.inspectionOrder.progressHours >= x.inspectionOrder.hoursPerUnit)) return false;
   if (![x.gradeA, x.gradeB, x.inspectionRejected, x.inspectionTested].every(v => Number.isInteger(v) && v >= 0) || x.gradeA + x.gradeB + x.inspectionRejected !== x.inspectionTested) return false;
@@ -187,9 +192,18 @@ export function isCpuStateValid(value: unknown): value is CpuState {
   if (!value || typeof value !== 'object') return false;
   const x = value as CpuState;
   if (!Array.isArray(x.additionalProducts) || x.additionalProducts.length > 99 || !Number.isInteger(x.selectedProductId) || x.selectedProductId < 0 || !Number.isInteger(x.nextProductId) || x.nextProductId < 1) return false;
-  if (!isCpuProductValid({ id: 0, design: x.design, order: x.order, inspectionOrder: x.inspectionOrder, gradeA: x.gradeA, gradeB: x.gradeB, inspectionRejected: x.inspectionRejected, inspectionTested: x.inspectionTested, inventory: x.inventory, producedTotal: x.producedTotal, scrappedTotal: x.scrappedTotal, yieldRemainder: x.yieldRemainder })) return false;
+  if (!isCpuProductValid({ id: 0, productionLineId: x.productionLineId, inspectionLineId: x.inspectionLineId, design: x.design, order: x.order, inspectionOrder: x.inspectionOrder, gradeA: x.gradeA, gradeB: x.gradeB, inspectionRejected: x.inspectionRejected, inspectionTested: x.inspectionTested, inventory: x.inventory, producedTotal: x.producedTotal, scrappedTotal: x.scrappedTotal, yieldRemainder: x.yieldRemainder })) return false;
   const ids = new Set<number>(); const names = new Set<string>(x.design ? [x.design.name.toLocaleLowerCase()] : []);
-  for (const p of x.additionalProducts) { if (!isCpuProductValid(p) || p.id < 1 || ids.has(p.id) || !p.design || names.has(p.design.name.toLocaleLowerCase())) return false; ids.add(p.id); names.add(p.design.name.toLocaleLowerCase()); }
+  const productionSlots = new Set<number>(x.productionLineId === null ? [] : [x.productionLineId]);
+  const inspectionSlots = new Set<number>(x.inspectionLineId === null ? [] : [x.inspectionLineId]);
+  for (const p of x.additionalProducts) {
+    if (!isCpuProductValid(p) || p.id < 1 || ids.has(p.id) || !p.design || names.has(p.design.name.toLocaleLowerCase())) return false;
+    if (p.productionLineId !== null && productionSlots.has(p.productionLineId)) return false;
+    if (p.inspectionLineId !== null && inspectionSlots.has(p.inspectionLineId)) return false;
+    if (p.productionLineId !== null) productionSlots.add(p.productionLineId);
+    if (p.inspectionLineId !== null) inspectionSlots.add(p.inspectionLineId);
+    ids.add(p.id); names.add(p.design.name.toLocaleLowerCase());
+  }
   return x.nextProductId > Math.max(0, ...ids) && (x.selectedProductId === 0 || ids.has(x.selectedProductId));
 }
 
