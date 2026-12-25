@@ -217,7 +217,7 @@ export function cpuAssemblyHours(design: CpuDesign): number {
   return Math.max(2, Math.min(24, Math.ceil(2 + design.transistors / 900)));
 }
 
-export function startCpuProduction(cpu: CpuProductState | CpuState, availableDies: number, chemicals: number, cash: number, count = 1) {
+export function startCpuProduction(cpu: CpuProductState | CpuState, availableDies: number, chemicals: number, cash: number, count = 1, materialUnitCost = 220) {
   if (!cpu.design) return { ok: false as const, reason: '先にCPUを設計してください。' };
   if (cpu.order) return { ok: false as const, reason: '現在の製造ロットが完了していません。' };
   if (cpu.inspectionOrder) return { ok: false as const, reason: '検査ロットの完了後に製造してください。' };
@@ -225,7 +225,8 @@ export function startCpuProduction(cpu: CpuProductState | CpuState, availableDie
   if (availableDies < count) return { ok: false as const, reason: '製造可能なシリコンダイが不足しています。' };
   if (chemicals < count) return { ok: false as const, reason: 'パッケージ用薬品が不足しています。' };
   const cost = cpu.design.unitAssemblyCost * count;
-  const unitCost = 220 + cpu.design.unitAssemblyCost;
+  if (!Number.isFinite(materialUnitCost) || materialUnitCost < 0) return { ok: false as const, reason: '材料原価が不正です。' };
+  const unitCost = materialUnitCost + cpu.design.unitAssemblyCost;
   if (cash < cost) return { ok: false as const, reason: '組立費用が不足しています。' };
   cpu.order = { quantity: count, completed: 0, progressHours: 0, hoursPerUnit: cpuAssemblyHours(cpu.design), unitCost };
   return { ok: true as const, cost, count, unitCost, hoursPerUnit: cpu.order.hoursPerUnit };

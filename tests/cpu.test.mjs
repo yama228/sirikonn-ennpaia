@@ -6,6 +6,9 @@ import { JSDOM } from 'jsdom';
 const source=fs.readFileSync('src/cpu.ts','utf8');
 const js=ts.transpile(source,{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022});
 const model=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const productionSource=fs.readFileSync('src/production.ts','utf8');
+const productionJs=ts.transpile(productionSource,{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022});
+const production=await import('data:text/javascript;base64,'+Buffer.from(productionJs).toString('base64'));
 const html=fs.readFileSync('dist/index.html','utf8');
 const bundle=fs.readFileSync(`dist/${html.match(/src="([^"]+\.js)"/)[1]}`,'utf8');
 function launch(saved){const dom=new JSDOM(html,{url:'http://localhost/',runScripts:'outside-only'}),w=dom.window;w.requestAnimationFrame=(callback)=>{w.__frame=callback;return 1};if(saved)w.localStorage.setItem('silicon-empire-save-v1',JSON.stringify(saved));w.eval(bundle);return{dom,d:w.document,w,state:()=>JSON.parse(w.localStorage.getItem('silicon-empire-save-v1'))}}
@@ -236,4 +239,35 @@ test('SKU cost ledgers remain independent and survive JSON save/restore',()=>{
  assert.equal(snapshot.additionalProducts[0].manufacturingCostTotal,0);
  assert.equal(snapshot.uninspectedCost,Number((portfolio.inventory*(220+portfolio.design.unitAssemblyCost)).toFixed(2)));
  assert.deepEqual(snapshot,portfolio);
+});
+
+test('Procured wafer and chemical costs flow into die inventory and quality grades',()=>{
+ const stock=production.emptyProduction();stock.inventory.wafers=10;stock.inventory.chemicals=20;stock.costs.wafers=1800;stock.costs.chemicals=800;stock.lines=[1];stock.progress={'1':0};stock.qualityCycles={'1':0};
+ for(let i=0;i<10;i++)production.advanceProductionHour(stock,100,{'1':1},{'1':true},{'1':false},2);
+ assert.equal(stock.inventory.wafers,0);assert.equal(stock.inventory.chemicals,0);
+ assert.equal(stock.costs.wafers,0);assert.equal(stock.costs.chemicals,0);
+ assert.equal(stock.inventory.qualifiedDies,9);assert.equal(stock.inventory.scrapDies,1);
+ assert.equal(stock.costs.qualifiedDies,2340);assert.equal(stock.costs.scrapDies,260);
+ assert.equal(stock.costs.dies,0);
+});
+test('CPU material reservation transfers weighted die and packaging costs without loss',()=>{
+ const stock=production.emptyProduction();
+ stock.inventory.qualifiedDies=2;stock.costs.qualifiedDies=600;
+ stock.inventory.dies=3;stock.costs.dies=600;
+ stock.inventory.chemicals=10;stock.costs.chemicals=400;
+ assert.equal(production.estimateCpuInputUnitCost(stock,4),290);
+ const reserved=production.reserveCpuInputs(stock,4);
+ assert.deepEqual(reserved,{dieCost:1000,packagingCost:160,totalCost:1160});
+ assert.equal(stock.inventory.qualifiedDies,0);assert.equal(stock.costs.qualifiedDies,0);
+ assert.equal(stock.inventory.dies,1);assert.equal(stock.costs.dies,200);
+ assert.equal(stock.inventory.chemicals,6);assert.equal(stock.costs.chemicals,240);
+ assert.equal(production.estimateCpuInputUnitCost(stock,1),240);
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-FLOW',architecture:'risc',wordSize:8,cores:1,clockMHz:1,processUm:6});const lot=model.startCpuProduction(cpu,1,1,10000,1,240);assert.equal(lot.ok,true);assert.equal(cpu.order.unitCost,240+cpu.design.unitAssemblyCost);
+});
+test('CPU inventory valuation migration restores historical stock at standard purchase costs',()=>{
+ const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[{id:1,kind:'factory',x:0,y:0,rotation:0,equipment:[]}],nextId:2,production:{inventory:{wafers:3,chemicals:4,dies:2,qualifiedDies:1,scrapDies:1},orders:[],lines:[1],progress:{'1':0},qualityCycles:{'1':0},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0},cpu:model.emptyCpuState()};
+ const g=launch(base);g.d.querySelector('#save-button').click();const saved=g.state();
+ assert.deepEqual(saved.production.costs,{wafers:540,chemicals:160,dies:520,qualifiedDies:260,scrapDies:260});
+ assert.match(g.d.querySelector('.production-section').textContent,/ウェハー\/薬品在庫原価/);
+ g.dom.window.close();
 });
