@@ -32,7 +32,7 @@ test('CPU design and assembly are saved, consume one die and one packaging unit,
 });
 test('Legacy Phase 2 saves without CPU data migrate to an empty Phase 3 state',()=>{
  const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[],nextId:1,production:{inventory:{wafers:0,chemicals:0,dies:0,qualifiedDies:0,scrapDies:0},orders:[],lines:[],progress:{},qualityCycles:{},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0}};
- const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{design:null,order:null,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0});g.dom.window.close();
+ const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{design:null,order:null,inspectionOrder:null,gradeA:0,gradeB:0,inspectionRejected:0,inspectionTested:0,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0});g.dom.window.close();
 });
 
 test('CPU production applies deterministic fractional yield across a large lot',()=>{
@@ -71,4 +71,28 @@ test('CPU production order and fractional yield remain deterministic after save 
 });
 test('CPU state validation rejects malformed active production orders',()=>{
  const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});cpu.order={quantity:2,completed:0,progressHours:0,hoursPerUnit:4};assert.equal(model.isCpuStateValid(cpu),true);cpu.order.progressHours=4;assert.equal(model.isCpuStateValid(cpu),false);
+});
+
+
+test('CPU inspection reserves uninspected units and inspection cost before work begins',()=>{
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-QA',architecture:'risc',wordSize:8,cores:1,clockMHz:1,processUm:6});cpu.inventory=4;
+ assert.equal(model.startCpuInspection(cpu,0,2).ok,false);assert.equal(cpu.inventory,4);
+ const started=model.startCpuInspection(cpu,10000,3);assert.equal(started.ok,true);assert.equal(cpu.inventory,1);assert.equal(cpu.inspectionOrder.quantity,3);
+ assert.equal(model.startCpuInspection(cpu,10000,1).ok,false);assert.equal(model.startCpuProduction(cpu,3,3,10000,1).ok,false);
+});
+test('CPU inspection classifies measured performance deterministically into A, B and reject',()=>{
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-QA',architecture:'risc',wordSize:8,cores:1,clockMHz:1,processUm:6});cpu.inventory=10;
+ const started=model.startCpuInspection(cpu,10000,10);assert.equal(started.ok,true);
+ for(let i=0;i<started.hoursPerUnit*10;i++)model.advanceCpuInspectionHour(cpu);
+ assert.equal(cpu.inspectionOrder,null);assert.equal(cpu.gradeA,6);assert.equal(cpu.gradeB,2);assert.equal(cpu.inspectionRejected,2);assert.equal(cpu.inspectionTested,10);assert.equal(cpu.gradeA+cpu.gradeB+cpu.inspectionRejected,10);
+});
+test('CPU inspection progress and result counters survive save and restore',()=>{
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-QA',architecture:'cisc',wordSize:16,cores:2,clockMHz:2,processUm:6});cpu.inventory=8;const started=model.startCpuInspection(cpu,100000,8);
+ for(let i=0;i<started.hoursPerUnit+1;i++)model.advanceCpuInspectionHour(cpu);const restored=JSON.parse(JSON.stringify(cpu));
+ for(let i=0;i<1000&&cpu.inspectionOrder;i++)model.advanceCpuInspectionHour(cpu);for(let i=0;i<1000&&restored.inspectionOrder;i++)model.advanceCpuInspectionHour(restored);
+ assert.deepEqual(restored,cpu);
+});
+test('CPU state validation rejects inconsistent inspection totals and malformed orders',()=>{
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-QA',architecture:'risc',wordSize:8,cores:1,clockMHz:1,processUm:6});assert.equal(model.isCpuStateValid(cpu),true);
+ cpu.gradeA=1;assert.equal(model.isCpuStateValid(cpu),false);cpu.gradeA=0;cpu.inspectionOrder={quantity:2,completed:0,progressHours:0,hoursPerUnit:9};assert.equal(model.isCpuStateValid(cpu),false);
 });
