@@ -24,9 +24,10 @@ export interface CpuProductionOrder {
   completed: number;
   progressHours: number;
   hoursPerUnit: number;
+  unitCost: number;
 }
 
-export interface CpuInspectionOrder { quantity: number; completed: number; progressHours: number; hoursPerUnit: number; }
+export interface CpuInspectionOrder { quantity: number; completed: number; progressHours: number; hoursPerUnit: number; reservedUnitCost: number; inspectionUnitCost: number; }
 
 export interface CpuProductState {
   id: number;
@@ -43,6 +44,9 @@ export interface CpuProductState {
   producedTotal: number;
   scrappedTotal: number;
   yieldRemainder: number;
+  uninspectedCost: number; gradeACost: number; gradeBCost: number;
+  manufacturingLossCost: number; inspectionLossCost: number;
+  manufacturingCostTotal: number; inspectionCostTotal: number;
 }
 
 export interface CpuState extends Omit<CpuProductState, 'id'> {
@@ -52,7 +56,7 @@ export interface CpuState extends Omit<CpuProductState, 'id'> {
 }
 
 export const emptyCpuProductState = (id: number): CpuProductState => ({
-  id, productionLineId: null, inspectionLineId: null, design: null, order: null, inspectionOrder: null, gradeA: 0, gradeB: 0, inspectionRejected: 0, inspectionTested: 0, inventory: 0, producedTotal: 0, scrappedTotal: 0, yieldRemainder: 0,
+  id, productionLineId: null, inspectionLineId: null, design: null, order: null, inspectionOrder: null, gradeA: 0, gradeB: 0, inspectionRejected: 0, inspectionTested: 0, inventory: 0, producedTotal: 0, scrappedTotal: 0, yieldRemainder: 0, uninspectedCost: 0, gradeACost: 0, gradeBCost: 0, manufacturingLossCost: 0, inspectionLossCost: 0, manufacturingCostTotal: 0, inspectionCostTotal: 0,
 });
 
 export const emptyCpuState = (): CpuState => ({
@@ -69,6 +73,7 @@ export const emptyCpuState = (): CpuState => ({
   producedTotal: 0,
   scrappedTotal: 0,
   yieldRemainder: 0,
+  uninspectedCost: 0, gradeACost: 0, gradeBCost: 0, manufacturingLossCost: 0, inspectionLossCost: 0, manufacturingCostTotal: 0, inspectionCostTotal: 0,
   additionalProducts: [],
   selectedProductId: 0,
   nextProductId: 1,
@@ -156,9 +161,9 @@ function isCpuProductValid(value: unknown): value is CpuProductState {
   const x = value as CpuProductState;
   if ((x.productionLineId !== null && (!Number.isInteger(x.productionLineId) || x.productionLineId < 1)) || (x.inspectionLineId !== null && (!Number.isInteger(x.inspectionLineId) || x.inspectionLineId < 1))) return false;
   if (x.order !== null && x.inspectionOrder !== null) return false;
-  if (x.inspectionOrder !== null && (!x.inspectionOrder || !Number.isInteger(x.inspectionOrder.quantity) || x.inspectionOrder.quantity < 1 || x.inspectionOrder.quantity > 1000 || !Number.isInteger(x.inspectionOrder.completed) || x.inspectionOrder.completed < 0 || x.inspectionOrder.completed >= x.inspectionOrder.quantity || !Number.isInteger(x.inspectionOrder.progressHours) || x.inspectionOrder.progressHours < 0 || !Number.isInteger(x.inspectionOrder.hoursPerUnit) || x.inspectionOrder.hoursPerUnit < 1 || x.inspectionOrder.hoursPerUnit > 8 || x.inspectionOrder.progressHours >= x.inspectionOrder.hoursPerUnit)) return false;
+  if (x.inspectionOrder !== null && (!x.inspectionOrder || !Number.isInteger(x.inspectionOrder.quantity) || x.inspectionOrder.quantity < 1 || x.inspectionOrder.quantity > 1000 || !Number.isInteger(x.inspectionOrder.completed) || x.inspectionOrder.completed < 0 || x.inspectionOrder.completed >= x.inspectionOrder.quantity || !Number.isInteger(x.inspectionOrder.progressHours) || x.inspectionOrder.progressHours < 0 || !Number.isInteger(x.inspectionOrder.hoursPerUnit) || x.inspectionOrder.hoursPerUnit < 1 || x.inspectionOrder.hoursPerUnit > 8 || x.inspectionOrder.progressHours >= x.inspectionOrder.hoursPerUnit || !Number.isFinite(x.inspectionOrder.reservedUnitCost) || x.inspectionOrder.reservedUnitCost < 0 || !Number.isFinite(x.inspectionOrder.inspectionUnitCost) || x.inspectionOrder.inspectionUnitCost < 0)) return false;
   if (![x.gradeA, x.gradeB, x.inspectionRejected, x.inspectionTested].every(v => Number.isInteger(v) && v >= 0) || x.gradeA + x.gradeB + x.inspectionRejected !== x.inspectionTested) return false;
-  if (x.order !== null && (!x.order || !Number.isInteger(x.order.quantity) || x.order.quantity < 1 || x.order.quantity > 1000 || !Number.isInteger(x.order.completed) || x.order.completed < 0 || x.order.completed >= x.order.quantity || !Number.isInteger(x.order.progressHours) || x.order.progressHours < 0 || !Number.isInteger(x.order.hoursPerUnit) || x.order.hoursPerUnit < 1 || x.order.hoursPerUnit > 24 || x.order.progressHours >= x.order.hoursPerUnit)) return false;
+  if (x.order !== null && (!x.order || !Number.isInteger(x.order.quantity) || x.order.quantity < 1 || x.order.quantity > 1000 || !Number.isInteger(x.order.completed) || x.order.completed < 0 || x.order.completed >= x.order.quantity || !Number.isInteger(x.order.progressHours) || x.order.progressHours < 0 || !Number.isInteger(x.order.hoursPerUnit) || x.order.hoursPerUnit < 1 || x.order.hoursPerUnit > 24 || x.order.progressHours >= x.order.hoursPerUnit || !Number.isFinite(x.order.unitCost) || x.order.unitCost < 0)) return false;
   if (
     !Number.isInteger(x.inventory) ||
     x.inventory < 0 ||
@@ -168,7 +173,8 @@ function isCpuProductValid(value: unknown): value is CpuProductState {
     x.scrappedTotal < 0 ||
     !Number.isFinite(x.yieldRemainder) ||
     x.yieldRemainder < 0 ||
-    x.yieldRemainder >= 1
+    x.yieldRemainder >= 1 ||
+    ![x.uninspectedCost, x.gradeACost, x.gradeBCost, x.manufacturingLossCost, x.inspectionLossCost, x.manufacturingCostTotal, x.inspectionCostTotal].every(v => Number.isFinite(v) && v >= 0)
   ) {
     return false;
   }
@@ -192,7 +198,7 @@ export function isCpuStateValid(value: unknown): value is CpuState {
   if (!value || typeof value !== 'object') return false;
   const x = value as CpuState;
   if (!Array.isArray(x.additionalProducts) || x.additionalProducts.length > 99 || !Number.isInteger(x.selectedProductId) || x.selectedProductId < 0 || !Number.isInteger(x.nextProductId) || x.nextProductId < 1) return false;
-  if (!isCpuProductValid({ id: 0, productionLineId: x.productionLineId, inspectionLineId: x.inspectionLineId, design: x.design, order: x.order, inspectionOrder: x.inspectionOrder, gradeA: x.gradeA, gradeB: x.gradeB, inspectionRejected: x.inspectionRejected, inspectionTested: x.inspectionTested, inventory: x.inventory, producedTotal: x.producedTotal, scrappedTotal: x.scrappedTotal, yieldRemainder: x.yieldRemainder })) return false;
+  if (!isCpuProductValid({ id: 0, productionLineId: x.productionLineId, inspectionLineId: x.inspectionLineId, design: x.design, order: x.order, inspectionOrder: x.inspectionOrder, gradeA: x.gradeA, gradeB: x.gradeB, inspectionRejected: x.inspectionRejected, inspectionTested: x.inspectionTested, inventory: x.inventory, producedTotal: x.producedTotal, scrappedTotal: x.scrappedTotal, yieldRemainder: x.yieldRemainder, uninspectedCost: x.uninspectedCost, gradeACost: x.gradeACost, gradeBCost: x.gradeBCost, manufacturingLossCost: x.manufacturingLossCost, inspectionLossCost: x.inspectionLossCost, manufacturingCostTotal: x.manufacturingCostTotal, inspectionCostTotal: x.inspectionCostTotal })) return false;
   const ids = new Set<number>(); const names = new Set<string>(x.design ? [x.design.name.toLocaleLowerCase()] : []);
   const productionSlots = new Set<number>(x.productionLineId === null ? [] : [x.productionLineId]);
   const inspectionSlots = new Set<number>(x.inspectionLineId === null ? [] : [x.inspectionLineId]);
@@ -219,9 +225,10 @@ export function startCpuProduction(cpu: CpuProductState | CpuState, availableDie
   if (availableDies < count) return { ok: false as const, reason: '製造可能なシリコンダイが不足しています。' };
   if (chemicals < count) return { ok: false as const, reason: 'パッケージ用薬品が不足しています。' };
   const cost = cpu.design.unitAssemblyCost * count;
+  const unitCost = 220 + cpu.design.unitAssemblyCost;
   if (cash < cost) return { ok: false as const, reason: '組立費用が不足しています。' };
-  cpu.order = { quantity: count, completed: 0, progressHours: 0, hoursPerUnit: cpuAssemblyHours(cpu.design) };
-  return { ok: true as const, cost, count, hoursPerUnit: cpu.order.hoursPerUnit };
+  cpu.order = { quantity: count, completed: 0, progressHours: 0, hoursPerUnit: cpuAssemblyHours(cpu.design), unitCost };
+  return { ok: true as const, cost, count, unitCost, hoursPerUnit: cpu.order.hoursPerUnit };
 }
 
 export function advanceCpuProductionHour(cpu: CpuProductState | CpuState) {
@@ -234,6 +241,9 @@ export function advanceCpuProductionHour(cpu: CpuProductState | CpuState) {
     scrapped = 1 - good;
     cpu.yieldRemainder = Number((expectedGood - good).toFixed(8));
     cpu.inventory += good;
+    cpu.uninspectedCost = Number((cpu.uninspectedCost + good * cpu.order.unitCost).toFixed(2));
+    cpu.manufacturingCostTotal = Number((cpu.manufacturingCostTotal + cpu.order.unitCost).toFixed(2));
+    cpu.manufacturingLossCost = Number((cpu.manufacturingLossCost + scrapped * cpu.order.unitCost).toFixed(2));
     cpu.producedTotal += good;
     cpu.scrappedTotal += scrapped;
     cpu.order.completed++;
@@ -255,15 +265,20 @@ export function startCpuInspection(cpu: CpuProductState | CpuState, cash: number
   if (cpu.inventory < count) return { ok: false as const, reason: '未検査CPUの在庫が不足しています。' };
   const cost = cpuInspectionCost(cpu.design) * count;
   if (!Number.isFinite(cash) || cash < cost) return { ok: false as const, reason: '検査費用が不足しています。' };
-  cpu.inventory -= count; cpu.inspectionOrder = { quantity: count, completed: 0, progressHours: 0, hoursPerUnit: cpuInspectionHours(cpu.design) };
-  return { ok: true as const, cost, count, hoursPerUnit: cpu.inspectionOrder.hoursPerUnit };
+  const reservedUnitCost = cpu.uninspectedCost / cpu.inventory;
+  cpu.uninspectedCost = Number((cpu.uninspectedCost - reservedUnitCost * count).toFixed(2));
+  const inspectionUnitCost = cpuInspectionCost(cpu.design);
+  cpu.inventory -= count; cpu.inspectionOrder = { quantity: count, completed: 0, progressHours: 0, hoursPerUnit: cpuInspectionHours(cpu.design), reservedUnitCost, inspectionUnitCost };
+  return { ok: true as const, cost, count, reservedUnitCost, inspectionUnitCost, hoursPerUnit: cpu.inspectionOrder.hoursPerUnit };
 }
 export function advanceCpuInspectionHour(cpu: CpuProductState | CpuState) {
   if (!cpu.inspectionOrder || !cpu.design) return { active: false, completed: false, gradeA: 0, gradeB: 0, rejected: 0, finished: false };
   cpu.inspectionOrder.progressHours++; let gradeA=0, gradeB=0, rejected=0;
   if (cpu.inspectionOrder.progressHours >= cpu.inspectionOrder.hoursPerUnit) {
     const sample=cpu.inspectionTested % 5; const ratio=1+(sample-2)*0.01;
-    if (ratio >= 1) { gradeA=1; cpu.gradeA++; } else if (ratio >= 0.99) { gradeB=1; cpu.gradeB++; } else { rejected=1; cpu.inspectionRejected++; }
+    const unitCost = cpu.inspectionOrder.reservedUnitCost + cpu.inspectionOrder.inspectionUnitCost;
+    cpu.inspectionCostTotal = Number((cpu.inspectionCostTotal + cpu.inspectionOrder.inspectionUnitCost).toFixed(2));
+    if (ratio >= 1) { gradeA=1; cpu.gradeA++; cpu.gradeACost = Number((cpu.gradeACost + unitCost).toFixed(2)); } else if (ratio >= 0.99) { gradeB=1; cpu.gradeB++; cpu.gradeBCost = Number((cpu.gradeBCost + unitCost).toFixed(2)); } else { rejected=1; cpu.inspectionRejected++; cpu.inspectionLossCost = Number((cpu.inspectionLossCost + unitCost).toFixed(2)); }
     cpu.inspectionTested++; cpu.inspectionOrder.completed++; cpu.inspectionOrder.progressHours=0;
   }
   const finished=cpu.inspectionOrder.completed >= cpu.inspectionOrder.quantity; if(finished) cpu.inspectionOrder=null;

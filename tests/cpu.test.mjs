@@ -32,7 +32,7 @@ test('CPU design and assembly are saved, consume one die and one packaging unit,
 });
 test('Legacy Phase 2 saves without CPU data migrate to an empty Phase 3 state',()=>{
  const base={year:1970,day:1,hour:8,speed:0,cash:2500000,debt:500000,reputation:10,elapsed:0,log:[],buildings:[],nextId:1,production:{inventory:{wafers:0,chemicals:0,dies:0,qualifiedDies:0,scrapDies:0},orders:[],lines:[],progress:{},qualityCycles:{},nextOrderId:1,powerCapacity:2,hoursUntilOutage:1440,outageHours:0}};
- const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{productionLineId:null,inspectionLineId:null,design:null,order:null,inspectionOrder:null,gradeA:0,gradeB:0,inspectionRejected:0,inspectionTested:0,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0,additionalProducts:[],selectedProductId:0,nextProductId:1});g.dom.window.close();
+ const g=launch(base);g.d.querySelector('#save-button').click();assert.deepEqual(g.state().cpu,{productionLineId:null,inspectionLineId:null,design:null,order:null,inspectionOrder:null,gradeA:0,gradeB:0,inspectionRejected:0,inspectionTested:0,inventory:0,producedTotal:0,scrappedTotal:0,yieldRemainder:0,uninspectedCost:0,gradeACost:0,gradeBCost:0,manufacturingLossCost:0,inspectionLossCost:0,manufacturingCostTotal:0,inspectionCostTotal:0,additionalProducts:[],selectedProductId:0,nextProductId:1});g.dom.window.close();
 });
 
 test('CPU production applies deterministic fractional yield across a large lot',()=>{
@@ -70,7 +70,7 @@ test('CPU production order and fractional yield remain deterministic after save 
  assert.equal(restored.order,null);assert.equal(restored.inventory,cpu.inventory);assert.equal(restored.producedTotal,cpu.producedTotal);assert.equal(restored.scrappedTotal,cpu.scrappedTotal);assert.equal(restored.yieldRemainder,cpu.yieldRemainder);
 });
 test('CPU state validation rejects malformed active production orders',()=>{
- const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});cpu.order={quantity:2,completed:0,progressHours:0,hoursPerUnit:4};assert.equal(model.isCpuStateValid(cpu),true);cpu.order.progressHours=4;assert.equal(model.isCpuStateValid(cpu),false);
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-100',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});cpu.order={quantity:2,completed:0,progressHours:0,hoursPerUnit:4,unitCost:250};assert.equal(model.isCpuStateValid(cpu),true);cpu.order.progressHours=4;assert.equal(model.isCpuStateValid(cpu),false);
 });
 
 
@@ -129,7 +129,7 @@ test('CPU portfolio creates a second SKU and switches the selected product in th
  let saved=g.state();assert.equal(saved.cpu.additionalProducts.length,1);assert.equal(saved.cpu.selectedProductId,1);assert.equal(saved.cpu.additionalProducts[0].design.name,'SE-200');
  g.d.querySelector('[data-sku="0"]').click();assert.equal(g.state().cpu.selectedProductId,0);
  g.d.querySelector('[data-sku="1"]').click();assert.equal(g.state().cpu.selectedProductId,1);
- assert.match(g.d.querySelector('.sku-list').textContent,/SE-100/);assert.match(g.d.querySelector('.sku-list').textContent,/SE-200/);g.dom.window.close();
+ assert.match(g.d.querySelector('.sku-list').textContent,/SE-100/);assert.match(g.d.querySelector('.sku-list').textContent,/SE-200/);assert.ok([...g.d.querySelectorAll('.production-section')].some(section=>section.textContent.includes('未検査在庫原価')));g.dom.window.close();
 });
 
 test('CPU SKU allocations enforce unique assembly and inspection capacity slots',()=>{
@@ -209,4 +209,31 @@ test('Assigned CPU assembly and inspection slots advance independently on the sa
  assert.equal(state.cpu.order.progressHours,1);
  assert.equal(state.cpu.additionalProducts[0].inspectionOrder.progressHours,1);
  g.dom.window.close();
+});
+
+test('SKU cost basis follows units through manufacturing, inspection, grades and rejects',()=>{
+ const cpu=model.emptyCpuState();cpu.design=model.designCpu({name:'SE-COST',architecture:'risc',wordSize:8,cores:1,clockMHz:1,processUm:6});
+ const unitCost=220+cpu.design.unitAssemblyCost;
+ const started=model.startCpuProduction(cpu,10,10,100000,10);assert.equal(started.ok,true);assert.equal(started.unitCost,unitCost);
+ for(let i=0;i<started.hoursPerUnit*10;i++)model.advanceCpuProductionHour(cpu);
+ const good=cpu.inventory;assert.equal(cpu.uninspectedCost,Number((good*unitCost).toFixed(2)));
+ assert.equal(cpu.manufacturingCostTotal,Number((10*unitCost).toFixed(2)));
+ assert.equal(cpu.manufacturingLossCost,Number(((10-good)*unitCost).toFixed(2)));
+ const inspected=model.startCpuInspection(cpu,100000,good);assert.equal(inspected.ok,true);
+ assert.equal(cpu.inventory,0);assert.equal(cpu.uninspectedCost,0);
+ for(let i=0;i<inspected.hoursPerUnit*good;i++)model.advanceCpuInspectionHour(cpu);
+ assert.equal(cpu.gradeACost+cpu.gradeBCost+cpu.inspectionLossCost,Number((good*(unitCost+model.cpuInspectionCost(cpu.design))).toFixed(2)));
+ assert.equal(cpu.inspectionCostTotal,good*model.cpuInspectionCost(cpu.design));
+ assert.equal(model.isCpuStateValid(cpu),true);
+});
+test('SKU cost ledgers remain independent and survive JSON save/restore',()=>{
+ const portfolio=model.emptyCpuState();portfolio.design=model.designCpu({name:'SE-COST-A',architecture:'accumulator',wordSize:8,cores:1,clockMHz:0.75,processUm:10});
+ const added=model.createAdditionalCpuProduct(portfolio,{name:'SE-COST-B',architecture:'risc',wordSize:16,cores:2,clockMHz:2,processUm:6});assert.equal(added.ok,true);
+ const a=model.startCpuProduction(portfolio,2,2,10000,2);assert.equal(a.ok,true);
+ for(let i=0;i<a.hoursPerUnit*2;i++)model.advanceCpuProductionHour(portfolio);
+ const snapshot=JSON.parse(JSON.stringify(portfolio));
+ assert.equal(model.isCpuStateValid(snapshot),true);
+ assert.equal(snapshot.additionalProducts[0].manufacturingCostTotal,0);
+ assert.equal(snapshot.uninspectedCost,Number((portfolio.inventory*(220+portfolio.design.unitAssemblyCost)).toFixed(2)));
+ assert.deepEqual(snapshot,portfolio);
 });
